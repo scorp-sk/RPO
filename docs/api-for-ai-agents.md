@@ -5,7 +5,7 @@ The API answers three questions about Slovak legal entities and entrepreneurs:
 
 1. **Who is this IČO?** Current name, registered address, dates, source register, IČ DPH.
 2. **Is this IČ DPH valid?** Is it in the list of registered VAT payers of the Financial
-   Administration of the SR?
+   Administration of the SR, is its holder a VAT payer, and under which paragraph is it registered?
 3. **What is the IČ DPH of this IČO?**
 
 It does **not** do name search, history, statutory bodies, owners or financial statements.
@@ -82,7 +82,9 @@ Single IČO → `results` is an **array**:
         "registrationOffice": "Mestský súd Bratislava III",
         "registrationNumber": "Sa/426/B"
       },
-      "vatId": "SK7120001713"
+      "vatId": "SK7120001713",
+      "vatPayer": true,
+      "vatRegistrationType": "§4b"
     }
   ],
   "lastUpdate": "2026-11-26",
@@ -123,8 +125,13 @@ IČO in one request count as one, so `identifier=A&identifier=A` returns the arr
 - **`sourceRegister.code`** (codelist CL010112): `1` = business register (*obchodný register*),
   `2` = trade register (*živnostenský register*), others are e.g. lawyers' chamber, municipality,
   non-profit registers. `null` if RPO does not state one.
-- **`vatId`**: IČ DPH if the IČO is a registered VAT payer, otherwise `null`. `null` means
-  "not a VAT payer", not "unknown".
+- **`vatId`**: IČ DPH registered for the IČO, otherwise `null`. `null` means "no IČ DPH",
+  not "unknown". A non-null `vatId` does **not** by itself mean a VAT payer: check `vatPayer`.
+- **`vatPayer`**: `true` = VAT payer (§4, §4b, §5 of the VAT Act). `false` = no IČ DPH, or only
+  identified for VAT (§7, §7a): such a person has an IČ DPH (e.g. for services bought from
+  abroad) but does not charge VAT on its invoices.
+- **`vatRegistrationType`**: the paragraph of the VAT Act the IČ DPH is registered under
+  (`§4`, `§4b`, `§5`, `§7`, `§7a`), `null` without IČ DPH.
 - **`lastUpdate`**: the date of the RPO data. Mention it when the answer depends on freshness
   (e.g. "according to RPO as of 2026-11-26").
 
@@ -132,14 +139,16 @@ IČO in one request count as one, so `identifier=A&identifier=A` returns the arr
 
 ```bash
 curl -s -G -H "Authorization: Bearer $RPO_TOKEN" "https://rpo.webygroup.sk/rpo/v1/vat" \
-  --data-urlencode "vatId=SK1020000135" --data-urlencode "vatId=SK1234567890"
+  --data-urlencode "vatId=SK1020000135" --data-urlencode "vatId=SK1020000212" \
+  --data-urlencode "vatId=SK1234567890"
 ```
 
 ```json
 {
   "results": [
-    { "vatId": "SK1020000135", "valid": true, "identifier": "36151475", "fullName": "JUDr. Beáta Krausová" },
-    { "vatId": "SK1234567890", "valid": false, "identifier": null, "fullName": null }
+    { "vatId": "SK1020000135", "valid": true, "vatPayer": true, "registrationType": "§4", "identifier": "36151475", "fullName": "JUDr. Beáta Krausová" },
+    { "vatId": "SK1020000212", "valid": true, "vatPayer": false, "registrationType": "§7a", "identifier": "34896821", "fullName": "Pavol Popaďak" },
+    { "vatId": "SK1234567890", "valid": false, "vatPayer": false, "registrationType": null, "identifier": null, "fullName": null }
   ],
   "lastUpdate": "2026-11-26",
   "source": "Finančná správa SR – Zoznam registrovaných platiteľov DPH"
@@ -149,10 +158,14 @@ curl -s -G -H "Authorization: Bearer $RPO_TOKEN" "https://rpo.webygroup.sk/rpo/v
 - `results` is **always an array**, one item per distinct value, in request order (here the
   shape does not change with the number of values).
 - Send either `vatId` or `identifier`, never both in one call (`400`).
-- `valid: true` means the IČ DPH is in the list of registered VAT payers (§4, VAT groups §4b,
-  foreign persons §5 of the VAT Act). Persons only *identified* for VAT (§7, §7a) are answered
-  `valid: false`.
-- With `identifier=`, an IČO that is not a VAT payer gives `vatId: null, valid: false`.
+- `valid: true` means the IČ DPH exists: it is in the list of the Financial Administration under
+  any kind of registration.
+- `vatPayer` tells whether the holder is a VAT payer: `true` for §4 (VAT payer), §4b (VAT group)
+  and §5 (foreign person); `false` for persons only *identified* for VAT (§7, §7a). When the user
+  asks "is X a VAT payer?" (*platiteľ DPH*), answer from `vatPayer`, not from `valid`.
+- `registrationType` is the paragraph of the VAT Act (`§4`, `§4b`, `§5`, `§7`, `§7a`); quote it
+  when the user asks under which paragraph the IČ DPH is registered.
+- With `identifier=`, an IČO without IČ DPH gives `vatId: null, valid: false, vatPayer: false`.
 - **VAT group**: all members share one IČ DPH. `vatId=` returns the group itself
   (`identifier: null`, `fullName: "Skupina DPH zastupovaná: …"`); `identifier=` returns the
   member with the group's IČ DPH.
@@ -223,7 +236,7 @@ HTTP calls above and adds the `Authorization` header itself, so the model never 
   },
   {
     "name": "rpo_check_vat_id",
-    "description": "Check whether Slovak IČ DPH (SK + 10 digits) values are in the list of registered VAT payers of the Financial Administration of the SR. Not a VIES check: other EU VAT IDs always come back invalid.",
+    "description": "Check whether Slovak IČ DPH (SK + 10 digits) values are in the list of registered VAT payers of the Financial Administration of the SR. valid = the IČ DPH exists; vatPayer = the holder is a VAT payer (§4, §4b, §5), false for persons only identified for VAT (§7, §7a); registrationType = the paragraph. Not a VIES check: other EU VAT IDs always come back invalid.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -240,7 +253,7 @@ HTTP calls above and adds the `Authorization` header itself, so the model never 
   },
   {
     "name": "rpo_vat_id_by_ico",
-    "description": "Find the IČ DPH of Slovak companies by IČO in the list of registered VAT payers. vatId = null means the IČO is not a registered VAT payer.",
+    "description": "Find the IČ DPH of Slovak companies by IČO in the list of registered VAT payers. vatId = null means the IČO has no IČ DPH; vatPayer tells whether it is a VAT payer (false for §7/§7a, only identified for VAT); registrationType is the paragraph of the VAT Act.",
     "input_schema": {
       "type": "object",
       "properties": {

@@ -6,12 +6,14 @@ namespace Rpo\Api;
 
 /**
  * Converts a company table row into the response JSON object.
- * The row is selected as "SELECT COLUMNS FROM FROM", so it carries the IČ DPH of a registered VAT payer.
+ * The row is selected as "SELECT COLUMNS FROM FROM", so it carries the IČ DPH registered for the IČO,
+ * its kind of registration (§4, §4b, §5, §7, §7a) and whether it is a VAT payer.
  */
 final class CompanyJson
 {
     public const string COLUMNS = 'c.id, c.ico, c.name, c.street, c.reg_number, c.building_number, c.postal_code, c.municipality,'
-        . ' c.establishment, c.termination, c.source_register_code, c.registration_office, c.registration_number, v.vat_id';
+        . ' c.establishment, c.termination, c.source_register_code, c.registration_office, c.registration_number,'
+        . ' v.vat_id, v.registration_type, v.is_payer';
 
     public const string FROM = 'company c LEFT JOIN vat_payer v ON v.ico = c.ico';
 
@@ -40,6 +42,8 @@ final class CompanyJson
                 'registrationNumber' => $row['registration_number'],
             ],
             'vatId' => $row['vat_id'],
+            'vatPayer' => $row['vat_id'] !== null && (bool) $row['is_payer'],
+            'vatRegistrationType' => $row['registration_type'],
         ];
     }
 }

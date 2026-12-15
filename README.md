@@ -5,7 +5,8 @@ Authorities of the Slovak Republic** (*Register právnických osôb, podnikateľ
 moci*, RPO) with a simple REST API. Given an IČO (Slovak company ID), it returns the current name,
 registered address, dates of establishment and termination, and the entry in the source register
 (e.g. the business register or the trade register). It also checks whether an IČ DPH (Slovak VAT
-ID) is valid, using the list of registered VAT payers of the Financial Administration of the SR.
+ID) is valid and whether its holder is a VAT payer, using the list of registered VAT payers of the
+Financial Administration of the SR.
 
 - **Live data:** changes are downloaded every day from the official public RPO export published by
   the Statistical Office of the Slovak Republic, and once a month the whole database is reloaded
@@ -41,9 +42,19 @@ Batches are kept in the storage for 45 days only. If the sync does not run for l
 The **list of registered VAT payers** (`ds_dphs.zip`, open data of the Financial Administration of
 the SR, updated daily around 01:40) is imported by `rpo:vat:sync` as a whole into `vat_payer_new`
 and swapped for `vat_payer` the same way. A list with fewer than 100 000 payers is treated as
-broken and the current data is kept. Only VAT payers registered under §4 (including VAT groups,
-§4b) and foreign persons under §5 of the VAT Act are imported; persons only identified for VAT
-(§7, §7a) are left out, so their IČ DPH is answered as not valid.
+broken and the current data is kept. All kinds of registration are imported: VAT payers under §4
+(including VAT groups, §4b) and foreign persons under §5 of the VAT Act, and persons only
+identified for VAT (§7, §7a). The paragraph is stored in `registration_type`, and `is_payer` is 1
+for VAT payers (§4, §4b, §5) and 0 for §7/§7a.
+
+**Upgrading** an installation created before §7/§7a were imported: add the two columns and reload
+the list (until then all existing rows stay VAT payers):
+
+```bash
+mysql rpo -e "ALTER TABLE vat_payer ADD COLUMN IF NOT EXISTS registration_type VARCHAR(8) NULL AFTER name,
+  ADD COLUMN IF NOT EXISTS is_payer TINYINT(1) NOT NULL DEFAULT 1 AFTER registration_type"
+php bin/rpo rpo:vat:sync --force -v
+```
 
 ## API
 
@@ -86,7 +97,9 @@ history. The `token` parameter is never echoed back in responses (e.g. in `_link
         "registrationOffice": "Slovenská advokátska komora",
         "registrationNumber": "1609"
       },
-      "vatId": null
+      "vatId": null,
+      "vatPayer": false,
+      "vatRegistrationType": null
     }
   ],
   "lastUpdate": "2026-10-09",
@@ -139,7 +152,9 @@ and `license`.
 | `sourceRegister.code` | source register per codelist CL010112 (1 = business register, 2 = trade register, 18 = municipality…) |
 | `sourceRegister.registrationOffice` | court or office where the entity is registered (e.g. `Okresný súd Žilina`) |
 | `sourceRegister.registrationNumber` | registration number as stated in RPO (e.g. `Sro/13889/L`, `640-23223`) |
-| `vatId` | IČ DPH if the IČO is in the list of registered VAT payers, otherwise `null`; a member of a VAT group gets the group's IČ DPH |
+| `vatId` | IČ DPH if the IČO is in the list of registered VAT payers (also when only identified for VAT under §7/§7a), otherwise `null`; a member of a VAT group gets the group's IČ DPH |
+| `vatPayer` | `true` if the IČO is a VAT payer (§4, §4b, §5); `false` if it is only identified for VAT (§7, §7a) or has no IČ DPH |
+| `vatRegistrationType` | paragraph of the VAT Act the IČ DPH is registered under: `§4`, `§4b`, `§5`, `§7`, `§7a`; `null` without IČ DPH |
 | `lastUpdate` | export date of the last imported batch, i.e. the day the data is from |
 | `license` | license terms of the Statistical Office of the SR (CC BY 4.0), which every response must include |
 
@@ -149,7 +164,8 @@ name or address. If RPO does not state a source register, `sourceRegister` is `n
 ### IČ DPH validity: `GET /rpo/v1/vat?vatId={IČ DPH}`
 
 Checks whether the IČ DPH is in the list of registered VAT payers of the Financial Administration
-of the SR. Spaces and letter case do not matter, and ten digits without a prefix get `SK`
+of the SR, and whether its holder is a VAT payer or only identified for VAT (§7, §7a), with the
+paragraph it is registered under. Spaces and letter case do not matter, and ten digits without a prefix get `SK`
 (`sk 1020 000 135` → `SK1020000135`). A value that is not `SK` + 10 digits is answered with
 `valid: false`.
 
@@ -161,8 +177,9 @@ request order, and a call counts as one request in the token usage statistics.
 ```json
 {
   "results": [
-    { "vatId": "SK1020000135", "valid": true, "identifier": "36151475", "fullName": "JUDr. Beáta Krausová" },
-    { "vatId": "SK1234567890", "valid": false, "identifier": null, "fullName": null }
+    { "vatId": "SK1020000135", "valid": true, "vatPayer": true, "registrationType": "§4", "identifier": "36151475", "fullName": "JUDr. Beáta Krausová" },
+    { "vatId": "SK1020000212", "valid": true, "vatPayer": false, "registrationType": "§7a", "identifier": "34896821", "fullName": "Pavol Popaďak" },
+    { "vatId": "SK1234567890", "valid": false, "vatPayer": false, "registrationType": null, "identifier": null, "fullName": null }
   ],
   "lastUpdate": "2026-11-12",
   "source": "Finančná správa SR – Zoznam registrovaných platiteľov DPH"
@@ -172,7 +189,9 @@ request order, and a call counts as one request in the token usage statistics.
 | Field | Meaning |
 | --- | --- |
 | `vatId` | IČ DPH (normalized); with `identifier=` the IČ DPH found for the IČO, or `null` |
-| `valid` | `true` if the IČ DPH is in the list of registered VAT payers under §4, §4b or §5 (not §7/§7a) |
+| `valid` | `true` if the IČ DPH is in the list (any kind of registration, including §7/§7a) |
+| `vatPayer` | `true` for a VAT payer (§4, §4b, §5); `false` for a person only identified for VAT (§7, §7a) or an IČ DPH not in the list |
+| `registrationType` | paragraph of the VAT Act the IČ DPH is registered under: `§4` VAT payer, `§4b` VAT group, `§5` foreign person, `§7` / `§7a` only identified for VAT; `null` if not in the list |
 | `identifier` | IČO of the payer (`null` for payers without IČO and for a VAT group itself) |
 | `fullName` | name of the payer as stated in the list; for a VAT group `Skupina DPH zastupovaná: …` |
 | `lastUpdate` | date of the imported VAT payer list |

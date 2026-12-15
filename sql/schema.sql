@@ -30,14 +30,17 @@ CREATE TABLE IF NOT EXISTS import_log (
     KEY idx_kind_date (kind, export_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Registered VAT payers (Zoznam registrovaných platiteľov DPH, Financial Administration of the SR).
--- Reloaded as a whole by rpo:vat:sync; an IČ DPH listed here is valid.
+-- IČ DPH from the list of registered VAT payers (Zoznam registrovaných platiteľov DPH, Financial
+-- Administration of the SR): VAT payers (§4, §4b, §5) and persons only identified for VAT (§7, §7a).
+-- Reloaded as a whole by rpo:vat:sync; an IČ DPH listed here is valid, is_payer tells whether it is a VAT payer.
 -- A VAT group (§4b) shares one IČ DPH: one row for the group itself (no IČO) and one per member.
 CREATE TABLE IF NOT EXISTS vat_payer (
     id     INT UNSIGNED NOT NULL AUTO_INCREMENT,
     vat_id CHAR(12) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,  -- IČ DPH: SK + 10 digits
     ico    VARCHAR(32)  NULL,                                        -- NULL for payers without IČO and VAT groups
     name   VARCHAR(255) NULL,
+    registration_type VARCHAR(8) NULL,                               -- DRUH_REG_DPH: §4, §4b, §5, §7, §7a
+    is_payer TINYINT(1) NOT NULL DEFAULT 1,                          -- 1 = VAT payer (§4, §4b, §5), 0 = only identified for VAT (§7, §7a)
     PRIMARY KEY (id),
     KEY idx_vat_id (vat_id),
     UNIQUE KEY uq_ico (ico)

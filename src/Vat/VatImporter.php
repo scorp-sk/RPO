@@ -20,10 +20,13 @@ final class VatImporter
     private const int MIN_RECORDS = 100000;
 
     /**
-     * Imported kinds of VAT registration (DRUH_REG_DPH): VAT payers (§4), VAT groups (§4b) and foreign
-     * persons (§5). Persons only identified for VAT (§7, §7a) are not VAT payers and are left out.
+     * Imported kinds of VAT registration (DRUH_REG_DPH): VAT payers (§4), VAT groups (§4b), foreign
+     * persons (§5) and persons only identified for VAT (§7, §7a). Other kinds are left out.
      */
-    private const array REGISTRATION_TYPES = ['§4', '§4b', '§5'];
+    private const array REGISTRATION_TYPES = ['§4', '§4b', '§5', '§7', '§7a'];
+
+    /** Kinds of registration that make the person a VAT payer; §7 and §7a are not VAT payers. */
+    private const array PAYER_TYPES = ['§4', '§4b', '§5'];
 
     /** @var \Closure(string): void */
     private \Closure $log;
@@ -31,7 +34,7 @@ final class VatImporter
     /** @var \Closure(int): void */
     private \Closure $progress;
 
-    /** @var list<array{string, ?string, ?string}> */
+    /** @var list<array{string, ?string, ?string, string, int}> */
     private array $buffer = [];
 
     private int $skipped = 0;
@@ -98,6 +101,10 @@ final class VatImporter
 
         $this->pdo->exec('DROP TABLE IF EXISTS vat_payer_new');
         $this->pdo->exec('CREATE TABLE vat_payer_new LIKE vat_payer');
+        // Installations created before §7/§7a were imported lack these columns
+        $this->pdo->exec('ALTER TABLE vat_payer_new'
+            . ' ADD COLUMN IF NOT EXISTS registration_type VARCHAR(8) NULL AFTER name,'
+            . ' ADD COLUMN IF NOT EXISTS is_payer TINYINT(1) NOT NULL DEFAULT 1 AFTER registration_type');
 
         $this->skipped = 0;
         $count = 0;
@@ -117,8 +124,13 @@ final class VatImporter
         $this->flush();
         ($this->progress)($count);
 
-        $imported = (int) $this->pdo->query('SELECT COUNT(*) FROM vat_payer_new')->fetchColumn();
-        ($this->log)("    {$imported} rows, {$this->skipped} skipped (§7/§7a registration, no or invalid IČ DPH, duplicate IČO)");
+        $counts = $this->pdo->query('SELECT is_payer, COUNT(*) FROM vat_payer_new GROUP BY is_payer')
+            ->fetchAll(\PDO::FETCH_KEY_PAIR);
+        $payers = (int) ($counts[1] ?? 0);
+        $identified = (int) ($counts[0] ?? 0);
+        $imported = $payers + $identified;
+        ($this->log)("    {$imported} rows ({$payers} VAT payers, {$identified} only identified for VAT under §7/§7a),"
+            . " {$this->skipped} skipped (unknown registration, no or invalid IČ DPH, duplicate IČO)");
         if ($imported < self::MIN_RECORDS) {
             $this->pdo->exec('DROP TABLE IF EXISTS vat_payer_new');
             throw new \RuntimeException("VAT payer list {$date} has only {$imported} payers, keeping the current data");
@@ -136,14 +148,21 @@ final class VatImporter
     private function add(\SimpleXMLElement $item): void
     {
         $vatId = strtoupper(trim((string) $item->IC_DPH));
-        if (!preg_match('/^SK\d{10}$/', $vatId) || !in_array(trim((string) $item->DRUH_REG_DPH), self::REGISTRATION_TYPES, true)) {
+        $type = trim((string) $item->DRUH_REG_DPH);
+        if (!preg_match('/^SK\d{10}$/', $vatId) || !in_array($type, self::REGISTRATION_TYPES, true)) {
             $this->skipped++;
 
             return;
         }
         $ico = trim((string) $item->ICO);
         $name = trim((string) $item->NAZOV_DS);
-        $this->buffer[] = [$vatId, $ico === '' ? null : $ico, $name === '' ? null : mb_substr($name, 0, 255)];
+        $this->buffer[] = [
+            $vatId,
+            $ico === '' ? null : $ico,
+            $name === '' ? null : mb_substr($name, 0, 255),
+            $type,
+            in_array($type, self::PAYER_TYPES, true) ? 1 : 0,
+        ];
 
         if (count($this->buffer) >= self::MAX_ROWS) {
             $this->flush();
@@ -158,8 +177,8 @@ final class VatImporter
         if ($this->buffer === []) {
             return;
         }
-        $sql = 'INSERT IGNORE INTO vat_payer_new (vat_id, ico, name) VALUES '
-            . implode(',', array_fill(0, count($this->buffer), '(?,?,?)'));
+        $sql = 'INSERT IGNORE INTO vat_payer_new (vat_id, ico, name, registration_type, is_payer) VALUES '
+            . implode(',', array_fill(0, count($this->buffer), '(?,?,?,?,?)'));
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute(array_merge(...$this->buffer));
         $this->skipped += count($this->buffer) - $stmt->rowCount();

@@ -9,7 +9,8 @@ use Rpo\Http\Request;
 
 /**
  * GET /vat?vatId={IČ DPH} – is the IČ DPH in the list of registered VAT payers of the Financial
- * Administration of the SR? GET /vat?identifier={IČO} – the IČ DPH of a registered payer by IČO.
+ * Administration of the SR, and is it a VAT payer (§4, §4b, §5) or only identified for VAT (§7, §7a)?
+ * GET /vat?identifier={IČO} – the IČ DPH registered for the IČO.
  *
  * Both parameters may repeat (up to 100 values). "results" always has one item per distinct
  * requested value, in request order.
@@ -80,7 +81,7 @@ final readonly class VatController
      * For a VAT group IČ DPH the row of the group itself (without IČO) wins over its members.
      *
      * @param list<string> $values
-     * @return array<string, array{vat_id: string, ico: ?string, name: ?string}> keyed by $column
+     * @return array<string, array{vat_id: string, ico: ?string, name: ?string, registration_type: ?string, is_payer: int}> keyed by $column
      */
     private function find(string $column, array $values): array
     {
@@ -88,7 +89,8 @@ final readonly class VatController
             return [];
         }
         $placeholders = implode(',', array_fill(0, count($values), '?'));
-        $stmt = $this->pdo->prepare("SELECT vat_id, ico, name FROM vat_payer WHERE {$column} IN ({$placeholders}) ORDER BY ico IS NOT NULL, id");
+        $stmt = $this->pdo->prepare("SELECT vat_id, ico, name, registration_type, is_payer FROM vat_payer"
+            . " WHERE {$column} IN ({$placeholders}) ORDER BY ico IS NOT NULL, id");
         $stmt->execute($values);
 
         $found = [];
@@ -100,7 +102,7 @@ final readonly class VatController
     }
 
     /**
-     * @param array{vat_id: string, ico: ?string, name: ?string}|null $row
+     * @param array{vat_id: string, ico: ?string, name: ?string, registration_type: ?string, is_payer: int}|null $row
      * @return array<string, mixed>
      */
     private static function item(?array $row, ?string $vatId = null, ?string $ico = null): array
@@ -108,6 +110,8 @@ final readonly class VatController
         return [
             'vatId' => $row['vat_id'] ?? $vatId,
             'valid' => $row !== null,
+            'vatPayer' => $row !== null && (bool) $row['is_payer'],
+            'registrationType' => $row['registration_type'] ?? null,
             'identifier' => $row['ico'] ?? $ico,
             'fullName' => $row['name'] ?? null,
         ];
