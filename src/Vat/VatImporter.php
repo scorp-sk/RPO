@@ -16,8 +16,14 @@ final class VatImporter
     private const string XML_ENTRY = 'ds_dphs.xml';
     private const int MAX_ROWS = 1000;
 
-    /** A smaller list means a broken file; the live table is kept (the real list has ~320k payers). */
+    /** A smaller list means a broken file; the live table is kept (the real list has ~240k payers). */
     private const int MIN_RECORDS = 100000;
+
+    /**
+     * Imported kinds of VAT registration (DRUH_REG_DPH): VAT payers (§4), VAT groups (§4b) and foreign
+     * persons (§5). Persons only identified for VAT (§7, §7a) are not VAT payers and are left out.
+     */
+    private const array REGISTRATION_TYPES = ['§4', '§4b', '§5'];
 
     /** @var \Closure(string): void */
     private \Closure $log;
@@ -112,7 +118,7 @@ final class VatImporter
         ($this->progress)($count);
 
         $imported = (int) $this->pdo->query('SELECT COUNT(*) FROM vat_payer_new')->fetchColumn();
-        ($this->log)("    {$imported} rows, {$this->skipped} skipped (no or invalid IČ DPH, duplicate IČO)");
+        ($this->log)("    {$imported} rows, {$this->skipped} skipped (§7/§7a registration, no or invalid IČ DPH, duplicate IČO)");
         if ($imported < self::MIN_RECORDS) {
             $this->pdo->exec('DROP TABLE IF EXISTS vat_payer_new');
             throw new \RuntimeException("VAT payer list {$date} has only {$imported} payers, keeping the current data");
@@ -130,7 +136,7 @@ final class VatImporter
     private function add(\SimpleXMLElement $item): void
     {
         $vatId = strtoupper(trim((string) $item->IC_DPH));
-        if (!preg_match('/^SK\d{10}$/', $vatId)) {
+        if (!preg_match('/^SK\d{10}$/', $vatId) || !in_array(trim((string) $item->DRUH_REG_DPH), self::REGISTRATION_TYPES, true)) {
             $this->skipped++;
 
             return;

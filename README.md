@@ -41,9 +41,14 @@ Batches are kept in the storage for 45 days only. If the sync does not run for l
 The **list of registered VAT payers** (`ds_dphs.zip`, open data of the Financial Administration of
 the SR, updated daily around 01:40) is imported by `rpo:vat:sync` as a whole into `vat_payer_new`
 and swapped for `vat_payer` the same way. A list with fewer than 100 000 payers is treated as
-broken and the current data is kept.
+broken and the current data is kept. Only VAT payers registered under §4 (including VAT groups,
+§4b) and foreign persons under §5 of the VAT Act are imported; persons only identified for VAT
+(§7, §7a) are left out, so their IČ DPH is answered as not valid.
 
 ## API
+
+A guide for AI agents calling the API (endpoint choice, input normalization, tool definitions) is
+in [docs/api-for-ai-agents.md](docs/api-for-ai-agents.md).
 
 ### Access token
 
@@ -167,7 +172,7 @@ request order, and a call counts as one request in the token usage statistics.
 | Field | Meaning |
 | --- | --- |
 | `vatId` | IČ DPH (normalized); with `identifier=` the IČ DPH found for the IČO, or `null` |
-| `valid` | `true` if the IČ DPH is in the list of registered VAT payers |
+| `valid` | `true` if the IČ DPH is in the list of registered VAT payers under §4, §4b or §5 (not §7/§7a) |
 | `identifier` | IČO of the payer (`null` for payers without IČO and for a VAT group itself) |
 | `fullName` | name of the payer as stated in the list; for a VAT group `Skupina DPH zastupovaná: …` |
 | `lastUpdate` | date of the imported VAT payer list |
